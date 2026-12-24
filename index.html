@@ -2695,6 +2695,7 @@ function pullShift(){
     ? callServer('apiShiftPing',[SHIFT_CHAN,SHIFT_REV]).then(r=>{
         if(!r || r.miss) return full();          // cache-এ নেই — লগইনসহ পুরোটা এনে আবার cache-এ তোলা
         noteClock(r.now,t0);
+        if(r.rev<SHIFT_REV) return full();        // cache পুরনো — আসল অবস্থা এনে মেলানো
         if(r.shiftStarted!==undefined) applyServerShift(r);   // rev বদলালে তবেই পুরো অবস্থা আসে
       })
     : full()
@@ -2746,7 +2747,7 @@ function beginTicking(){
     else if(ALARM_SEEN!==key){
       ALARM_SEEN=key;
       if(since-th<180000){ playAlarm(); alarmNotify(Math.round(th/60000)); }
-      if(!alarmPlayedForCheckpoint){ alarmPlayedForCheckpoint=true; saveShiftState(); }
+      alarmPlayedForCheckpoint=true;   // সার্ভারে পাঠানো হয় না — প্রতিটা ডিভাইস নিজেই জানে, আর এই পাঠানোতেই এন্ট্রির দাগ হারাত
     }
     holdWake();
     if(alarmPlayedForCheckpoint || since>=th){
@@ -2873,17 +2874,23 @@ el('entryForm').addEventListener('submit',function(e){
     })
     .withSuccessHandler(res=>{
       b.disabled=false; b.textContent='Save Entry';
-      if(res.status==='Error'){ showOverlay('❌ Error',esc(res.msg),'alert'); return; }
+      if(res.status==='Error'){ showOverlay('❌ Error',esc(res.msg),'alert'); pullShift(); return; }
       PENDING_SAVE=null;
+      const savedMins=Number(res.minutes)||mins;   // অন্য ডিভাইস মাঝে সেভ করে থাকলে সার্ভার মিনিট কমায়
 
-      // কাস্টম অ্যালার্ম একবারের — বেজে যাওয়ার পর এই সেভে আবার ৬০ মিনিটে ফেরে
-      if(customAlarmMs && cumNow-lastCheckpointMs>=customAlarmMs){ customAlarmMs=null; updateAlarmLabel(); }
-      lastCheckpointMs=cumNow; alarmPlayedForCheckpoint=false; stopAlarm(); ytResume(); sceneDue(false);
+      if(res.shift && !SHIFT_DIRTY){
+        // দাগ সার্ভার সেভের সাথেই বসিয়েছে (AppApi v2.4) — এখানে শুধু দেখানো
+        if(Number(res.shift.rev)>SHIFT_REV) applyServerShift(res.shift);
+      } else if(shiftActive()){
+        // কাস্টম অ্যালার্ম একবারের — বেজে যাওয়ার পর এই সেভে আবার ৬০ মিনিটে ফেরে
+        if(customAlarmMs && cumNow-lastCheckpointMs>=customAlarmMs){ customAlarmMs=null; updateAlarmLabel(); }
+        lastCheckpointMs=Math.max(lastCheckpointMs,cumNow); saveShiftState();
+      }
+      alarmPlayedForCheckpoint=false; stopAlarm(); ytResume(); sceneDue(false);
       el('sinceEntryDigits').classList.remove('warn');
       document.querySelector('.timer-container').style.boxShadow='';
       globalEmailStats=res.emailStats||[];
       updateDutyProgressBar(res.remainingDuty);
-      saveShiftState();
       DASH_LOADED=false;
       loadLive();
 
@@ -2899,7 +2906,7 @@ el('entryForm').addEventListener('submit',function(e){
 
       showOverlay(res.duplicate?'✅ আগেই সেভ হয়েছিল':'✅ Entry Saved!',
         '<div class="sstat duration"><span class="ic">⏱️</span><div><div class="l">Work Time</div>'+
-        '<div class="v">'+formatMinutesReadable(mins)+'</div></div></div>'+
+        '<div class="v">'+formatMinutesReadable(savedMins)+'</div></div></div>'+
         '<div class="sstat duty"><span class="ic">🎯</span><div><div class="l">Remaining Duty</div>'+
         '<div class="v">'+esc(duty)+'</div></div></div>'+
         '<div style="font-size:15px;font-weight:800;margin:13px 0 8px">Today\'s Total = '+total+'</div>'+
@@ -2908,7 +2915,7 @@ el('entryForm').addEventListener('submit',function(e){
 
       el('entry').value=''; el('minutes').value='';
     })
-    .apiSubmitEntry(email,entry,mins,PENDING_SAVE.id);
+    .apiSubmitEntry(email,entry,mins,PENDING_SAVE.id,{cumMs:shiftActive()?Math.round(cumNow):0,auto:!manual});
 });
 const LONG_MINUTES=180;
 let PENDING_SAVE=null;
