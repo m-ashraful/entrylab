@@ -4489,9 +4489,11 @@ function renderAdmin(){
           '<button class="btn ghost sm" id="histNext" title="পরের দিন" onclick="histShift(1)">▶</button>'+
           '<button class="btn sm ghost" id="histToday" onclick="loadHistory(\'\')">Today</button>'+
         '</div>'+
+        '<div id="histMsg" class="msg ok hidden" style="margin:0 0 10px"></div>'+
         '<div id="histList"><div class="skel" style="height:50px"></div></div>'+
-        '<button class="btn ghost sm" style="width:100%;margin-top:6px" onclick="loadHistory(HIST_DATE)">↻ Refresh List</button>'+
-        '<div id="histMsg" class="msg ok hidden"></div>'+
+        '<div class="btn-row" style="margin-top:6px">'+
+          '<button class="btn sm" id="histAdd" style="flex:1" onclick="addEntryForm()" disabled>+ এন্ট্রি যোগ</button>'+
+          '<button class="btn ghost sm" style="flex:1" onclick="hideMsg(\'histMsg\');loadHistory(HIST_DATE)">↻ Refresh List</button></div>'+
       '</div>'+
       '<div class="card" style="order:2"><div class="card-t">👥 Members <span class="pill" id="memCount">…</span></div>'+
         '<div style="font-size:11.5px;color:var(--text-dim);margin:-2px 0 10px;font-weight:600;line-height:1.5">'+
@@ -4549,11 +4551,12 @@ function histIsoAdd(iso,n){
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 }
 function histShift(n){
+  hideMsg('histMsg');
   const m=HIST_META; if(!m) return;
   const iso=histIsoAdd(m.iso,n);
   loadHistory(iso>=m.todayIso?'':iso);
 }
-function histPick(v){ if(!v) return; loadHistory(HIST_META&&v>=HIST_META.todayIso?'':v); }
+function histPick(v){ if(!v) return; hideMsg('histMsg'); loadHistory(HIST_META&&v>=HIST_META.todayIso?'':v); }
 // Reports → দৈনিক রিপোর্ট থেকে "এই দিনের এন্ট্রি সংশোধন" — Admin-এ সেই তারিখ খুলে যায়
 function editDayEntries(iso){ HIST_DATE=iso||''; go('admin'); }
 function loadHistory(iso){
@@ -4569,6 +4572,7 @@ function loadHistory(iso){
       el('histDate').value=r.iso||''; el('histDate').max=r.todayIso||'';
       el('histNext').disabled=today; el('histToday').disabled=today;
       el('histCount').textContent=HIST.length;
+      el('histAdd').disabled=!!r.closed;
       el('histList').innerHTML = HIST.length ? HIST.map((x,i)=>
         '<div class="row-item" style="--ac:var(--violet)">'+
           '<div class="mid"><div class="t1">'+esc(x.email)+'</div>'+
@@ -4583,39 +4587,72 @@ function loadHistory(iso){
     .withFailureHandler(e=>{ if(d!==HIST_DATE || !el('histList')) return; el('histList').innerHTML='<div class="msg err">'+esc(e.message||e)+'</div>'; })
     .apiGetTodayEntries(PIN,d);
 }
+// নিশ্চিত করা অ্যাপের নিজের জানালায় — ব্রাউজারের confirm() আটকানো থাকলে ✕ চাপলেও কিছু হতো না
 function delEntry(i){
   const x=HIST[i]; if(!x) return;
-  if(!confirm('এই এন্ট্রিটি মুছে ফেলবেন?\n\n'+(HIST_META&&HIST_META.isToday===false?HIST_META.date+' · ':'')+x.email+' — '+x.entry+' entries · '+x.mins+' min')) return;
-  showMsg('histMsg','ok','<span class="spin"></span> মোছা হচ্ছে…');
-  RUN()
-    .withSuccessHandler(r=>{ showMsg('histMsg','ok','✅ মুছে ফেলা হয়েছে।'); DASH_LOADED=false; LIVE_AT=0; loadHistory(); })
-    .withFailureHandler(e=>showMsg('histMsg','err','❌ '+esc(e.message||e)))
-    .apiDeleteEntry(PIN,x.row,x.stamp);
+  showOverlay('🗑 এন্ট্রি মুছবেন?',
+    '<div class="row-item" style="--ac:var(--red);margin-bottom:12px"><div class="mid"><div class="t1">'+esc(x.email)+'</div>'+
+      '<div class="t2">'+esc(HIST_META.date||'')+' · '+esc(x.time)+' · '+x.mins+' min</div></div>'+
+      '<div class="val" style="color:var(--red)">'+x.entry+'</div></div>'+
+    '<button class="btn danger" id="delBtn">🗑 মুছে ফেলুন</button>'+
+    '<div id="delMsg" class="msg err hidden"></div>','alert','বাতিল');
+  // রো-টা এখানেই ধরা থাকে — জানালা খোলা অবস্থায় তালিকা বদলালেও অন্য এন্ট্রি মুছবে না
+  el('delBtn').onclick=()=>{
+    const b=el('delBtn'); b.disabled=true; b.textContent='মোছা হচ্ছে…'; hideMsg('delMsg');
+    RUN()
+      .withSuccessHandler(()=>entryChanged('✅ মুছে ফেলা হয়েছে।',b))
+      .withFailureHandler(e=>{ b.disabled=false; b.textContent='🗑 মুছে ফেলুন'; showMsg('delMsg','err','❌ '+esc(e.message||e)); loadHistory(); })
+      .apiDeleteEntry(PIN,x.row,x.stamp);
+  };
 }
-// ভুল এন্ট্রি মুছে আবার না দিয়ে সরাসরি সংশোধন — ইমেইল, Entry, Minutes আর এন্ট্রির সময়।
-// সময় বদলালে ঘণ্টাভিত্তিক হিসাব ও বসের রিপোর্টের তালিকাও সেই অনুযায়ী বদলায় (কর্মদিবস একই থাকে)।
-function editEntry(i){
-  const x=HIST[i]; if(!x) return;
+// যোগ/সংশোধন/মোছার পর — জানালা বন্ধ (এর মাঝে অন্য জানালা খুলে থাকলে সেটা নয়), তালিকা নতুন
+function entryChanged(msg,btn){
+  if(btn.isConnected) hideOverlay();
+  showMsg('histMsg','ok',msg); DASH_LOADED=false; LIVE_AT=0; loadHistory();
+}
+// সংশোধন আর নতুন যোগ — একই ঘর। সময় বদলালে ঘণ্টাভিত্তিক হিসাব ও বসের রিপোর্টের তালিকাও
+// সেই অনুযায়ী বদলায় (কর্মদিবস একই থাকে)।
+function entryForm(head,note,x,onSave){
   const mails=((BOOT&&(BOOT.allEmails||BOOT.emails))||[]).slice();
-  if(mails.indexOf(x.email)<0) mails.unshift(x.email);
-  showOverlay('✏️ এন্ট্রি সংশোধন',
-    '<div style="font-size:12px;color:var(--text-dim);margin-bottom:12px">'+(HIST_META&&HIST_META.isToday===false?'🗓 '+esc(HIST_META.date)+' · ':'')+'জমা হয়েছিল: '+esc(x.time)+' · '+esc(x.slot)+'</div>'+
+  if(x.email && mails.indexOf(x.email)<0) mails.unshift(x.email);
+  showOverlay(head,
+    '<div style="font-size:12px;color:var(--text-dim);margin-bottom:12px">'+note+'</div>'+
     '<div class="fg f-time"><label>🕒 এন্ট্রির সময়</label><input type="time" id="edTime" value="'+esc(x.hm||'')+'">'+
       '<div style="font-size:11.5px;color:var(--text-dim);margin-top:5px">একই কর্মদিবসের ভেতরে — ভোর '+((BOOT&&BOOT.cutoffHour!=null)?BOOT.cutoffHour:7)+'টার আগের সময় মানে রাতের শেষ ভাগ</div></div>'+
-    '<div class="fg f-email"><label>📧 Email</label><select id="edEmail">'+
+    '<div class="fg f-email"><label>📧 Email</label><select id="edEmail">'+(x.email?'':'<option value="">— ইমেইল বাছাই করুন —</option>')+
       mails.map(m=>'<option value="'+esc(m)+'"'+(m===x.email?' selected':'')+'>'+esc(m)+'</option>').join('')+'</select></div>'+
     '<div class="fg f-entry"><label>🔢 Entry</label><input type="number" id="edEntry" inputmode="numeric" value="'+x.entry+'"></div>'+
     '<div class="fg f-mins"><label>⏱️ Minutes</label><input type="number" id="edMins" inputmode="numeric" value="'+x.mins+'"></div>'+
-    '<button class="btn ok" id="edSave" onclick="saveEntryEdit('+i+')">💾 Save</button>'+
+    '<button class="btn ok" id="edSave">💾 Save</button>'+
     '<div id="edMsg" class="msg err hidden"></div>','info','বাতিল');
+  el('edSave').onclick=()=>{
+    const b=el('edSave'), d={email:el('edEmail').value,entry:el('edEntry').value,mins:el('edMins').value,time:el('edTime').value};
+    const miss=!d.time?'এন্ট্রির সময় দিন।':!d.email?'ইমেইল বাছাই করুন।':!(d.entry>0)?'কয়টা এন্ট্রি, লিখুন।':!(d.mins>0)?'কত মিনিট, লিখুন।':'';
+    if(miss){ showMsg('edMsg','err',miss); return; }
+    b.disabled=true; b.textContent='Saving...'; hideMsg('edMsg');
+    onSave(d,b,e=>{ b.disabled=false; b.textContent='💾 Save'; showMsg('edMsg','err','❌ '+esc(e.message||e)); });
+  };
 }
-function saveEntryEdit(i){
-  const x=HIST[i], b=el('edSave');
-  b.disabled=true; b.textContent='Saving...';
-  RUN()
-    .withSuccessHandler(r=>{ hideOverlay(); showMsg('histMsg','ok','✅ সংশোধন হয়েছে।'+(r&&r.timeChanged?' সময়ও বদলেছে — রিপোর্ট সেই অনুযায়ী হালনাগাদ।':'')); DASH_LOADED=false; LIVE_AT=0; loadHistory(); })
-    .withFailureHandler(e=>{ b.disabled=false; b.textContent='💾 Save'; showMsg('edMsg','err','❌ '+esc(e.message||e)); })
-    .apiUpdateEntry(PIN,x.row,x.stamp,{email:el('edEmail').value,entry:el('edEntry').value,mins:el('edMins').value,time:el('edTime').value});
+function editEntry(i){
+  const x=HIST[i]; if(!x) return;
+  entryForm('✏️ এন্ট্রি সংশোধন',
+    (HIST_META&&HIST_META.isToday===false?'🗓 '+esc(HIST_META.date)+' · ':'')+'জমা হয়েছিল: '+esc(x.time)+' · '+esc(x.slot), x,
+    (d,b,fail)=>RUN()
+      .withSuccessHandler(r=>entryChanged('✅ সংশোধন হয়েছে।'+(r&&r.timeChanged?' সময়ও বদলেছে — রিপোর্ট সেই অনুযায়ী হালনাগাদ।':''),b))
+      .withFailureHandler(fail)
+      .apiUpdateEntry(PIN,x.row,x.stamp,d));
+}
+// বাদ পড়া এন্ট্রি — তালিকায় যে দিন খোলা, সেই দিনেই যোগ হয়
+function addEntryForm(){
+  const m=HIST_META; if(!m||m.closed) return;
+  const now=new Date(), p=n=>String(n).padStart(2,'0');
+  const reqId='add-'+Date.now()+'-'+Math.random().toString(36).slice(2,8);   // আবার চাপলেও একবারই যোগ
+  entryForm('➕ এন্ট্রি যোগ','🗓 <b>'+esc(m.date)+'</b> — এই দিনে যোগ হবে',
+    {hm:m.isToday?p(now.getHours())+':'+p(now.getMinutes()):'',email:'',entry:'',mins:''},
+    (d,b,fail)=>RUN()
+      .withSuccessHandler(()=>entryChanged('✅ '+esc(m.date)+'-এ '+esc(d.entry)+'টি এন্ট্রি যোগ হয়েছে।',b))
+      .withFailureHandler(fail)
+      .apiAddEntry(PIN,Object.assign({day:m.iso,reqId:reqId},d)));
 }
 
 /* ---- সদস্য ---- */
