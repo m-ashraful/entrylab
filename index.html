@@ -3025,7 +3025,7 @@ LIVE_MQ.addEventListener && LIVE_MQ.addEventListener('change',()=>{ if(liveOn() 
      Copy Image-এ আসে না (no-cap)।
    =================================================================== */
 const YT_KEY='entrylab_yt_v1', YT_MODE_KEY='entrylab_ytmode_v1';
-const YT_SUGGEST=['New Bangla songs','Bangla natok 2026','Lo-fi music','New movie trailers','Bangla news live','Islamic gojol','Hindi songs','English songs'];
+const YT_SUGGEST=['New Bangla songs','Bangla natok '+new Date().getFullYear(),'Lo-fi music','New movie trailers','Bangla news live','Islamic gojol','Hindi songs','English songs'];
 let YT_LIST=[], YT_CUR=null, YT_RES=[], YT_Q='', YT_VIEW='', YT_BUSY=false, YT_P=null, YT_API=0;
 let YT_NEXT=[], YT_NEXT_ID='', YT_NEXT_BUSY=false, YT_MODE={wide:false,auto:true};
 try{ YT_LIST=JSON.parse(localStorage.getItem(YT_KEY)||'[]')||[]; Object.assign(YT_MODE,JSON.parse(localStorage.getItem(YT_MODE_KEY)||'{}')); }catch(e){}
